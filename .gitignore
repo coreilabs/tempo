@@ -1,0 +1,7 @@
+node_modules/
+.tools/
+dist/
+android/.gradle/
+android/build/
+android/app/build/
+.playwright-mcp/

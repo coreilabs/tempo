@@ -1,4 +1,4 @@
-const CACHE_NAME = "tempo-amor-fraterno-v7";
+const CACHE_NAME = "tempo-amor-fraterno-v8";
 const LOCAL_ASSETS = [
   "./",
   "./index.html",

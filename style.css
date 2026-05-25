@@ -315,8 +315,7 @@ body:not(.dark) .primary-button {
   overflow-x: auto;
 }
 
-.compact-table,
-.history-table {
+.compact-table {
   width: 100%;
 }
 
@@ -369,10 +368,6 @@ table.dataTable.compact-table tbody tr.is-next > * {
   color: var(--muted);
 }
 
-.history-panel {
-  margin-top: 12px;
-}
-
 .modal {
   position: fixed;
   inset: 0;
@@ -423,6 +418,42 @@ table.dataTable.compact-table tbody tr.is-next > * {
   display: grid;
   gap: 6px;
   font-weight: 800;
+}
+
+.schedule-editor {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.schedule-editor legend {
+  padding: 0 6px;
+  color: var(--primary-strong);
+  font-weight: 800;
+}
+
+.schedule-blocks {
+  display: grid;
+  gap: 10px;
+}
+
+.schedule-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  align-items: end;
+}
+
+.schedule-row label {
+  min-width: 0;
+}
+
+.schedule-row button:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
 }
 
 .settings-grid small {
@@ -598,6 +629,10 @@ table.dataTable.compact-table tbody tr.is-next > * {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
+  .schedule-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  }
+
   .admin-actions.wrap {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -663,7 +698,6 @@ table.dataTable.compact-table tbody tr.is-next > * {
     margin-top: 16px;
   }
 
-  .history-panel,
   .timer-panel {
     margin-top: 16px;
   }

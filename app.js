@@ -12,6 +12,7 @@ const DEFAULT_SETTINGS = {
     { start: "12:00", end: "18:30" }
   ],
   sounds: true,
+  notifications: false,
   darkMode: true
 };
 
@@ -29,6 +30,8 @@ let state = {
 
 let participantsTable = null;
 let notified = new Set();
+let lastActiveSlot = null;
+let notificationCounter = 1;
 
 const els = {};
 
@@ -42,7 +45,6 @@ async function init() {
   applyTheme();
   fillSettingsForm();
   bindEvents();
-  requestNotificationsQuietly();
   renderAll();
   setInterval(tick, 1000);
   tick();
@@ -54,11 +56,11 @@ function cacheElements() {
     "clock", "todayLabel", "scheduleLabel", "currentName", "currentTime", "nextName", "nextTime",
     "timerState", "countdown", "progressBar", "pauseButton", "nextButton", "soundButton",
     "alertBanner", "participantForm", "participantName", "participantsBody", "queueList",
-    "totalTime", "historyBody", "adminButton", "adminModal", "closeAdminButton", "adminLogin",
-    "adminContent", "loginForm", "adminPassword", "logoutButton", "settingsForm",
-    "weekdayBlocks", "weekendBlocks", "darkModeInput", "soundsInput", "restoreDefaultsButton",
-    "exportJsonButton", "importJsonInput", "exportPdfButton", "clearHistoryButton", "logsList",
-    "notifyButton", "fullscreenButton", "printButton"
+    "totalTime", "adminButton", "adminModal", "closeAdminButton", "adminLogin",
+    "adminContent", "loginForm", "adminPassword", "settingsForm",
+    "weekdayBlocks", "weekendBlocks", "addWeekdayBlock", "addWeekendBlock", "notificationsInput",
+    "darkModeInput", "soundsInput", "restoreDefaultsButton",
+    "exportJsonButton", "importJsonInput", "logsList"
   ].forEach((id) => {
     els[id] = document.getElementById(id);
   });
@@ -71,17 +73,14 @@ function bindEvents() {
   els.soundButton.addEventListener("click", toggleSound);
   els.adminButton.addEventListener("click", openAdmin);
   els.closeAdminButton.addEventListener("click", closeAdmin);
+  els.adminModal.addEventListener("click", closeAdminOnBackdrop);
   els.loginForm.addEventListener("submit", loginAdmin);
-  els.logoutButton.addEventListener("click", logoutAdmin);
   els.settingsForm.addEventListener("submit", saveSettings);
+  els.addWeekdayBlock.addEventListener("click", () => addScheduleBlock("weekday"));
+  els.addWeekendBlock.addEventListener("click", () => addScheduleBlock("weekend"));
   els.restoreDefaultsButton.addEventListener("click", restoreDefaults);
   els.exportJsonButton.addEventListener("click", exportJson);
   els.importJsonInput.addEventListener("change", importJson);
-  els.exportPdfButton.addEventListener("click", exportPdf);
-  els.clearHistoryButton.addEventListener("click", clearHistory);
-  els.notifyButton.addEventListener("click", requestNotifications);
-  els.fullscreenButton.addEventListener("click", toggleFullscreen);
-  els.printButton.addEventListener("click", () => window.print());
 
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) tick();
@@ -251,6 +250,11 @@ function openAdmin() {
 function closeAdmin() {
   els.adminModal.classList.remove("is-open");
   els.adminModal.setAttribute("aria-hidden", "true");
+  sessionStorage.removeItem("tempoAdmin");
+}
+
+function closeAdminOnBackdrop(event) {
+  if (event.target === els.adminModal) closeAdmin();
 }
 
 function loginAdmin(event) {
@@ -266,11 +270,6 @@ function loginAdmin(event) {
   }
 }
 
-function logoutAdmin() {
-  sessionStorage.removeItem("tempoAdmin");
-  renderAdmin();
-}
-
 function renderAdmin() {
   const logged = sessionStorage.getItem("tempoAdmin") === "1";
   els.adminLogin.hidden = logged;
@@ -282,24 +281,41 @@ function renderAdmin() {
 }
 
 function fillSettingsForm() {
-  els.weekdayBlocks.value = blocksToText(state.settings.weekdayBlocks);
-  els.weekendBlocks.value = blocksToText(state.settings.weekendBlocks);
+  renderScheduleEditor(els.weekdayBlocks, state.settings.weekdayBlocks, "weekday");
+  renderScheduleEditor(els.weekendBlocks, state.settings.weekendBlocks, "weekend");
+  els.notificationsInput.checked = Boolean(state.settings.notifications);
   els.darkModeInput.checked = Boolean(state.settings.darkMode);
   els.soundsInput.checked = Boolean(state.settings.sounds);
 }
 
-function saveSettings(event) {
+async function saveSettings(event) {
   event.preventDefault();
-  const weekdayBlocks = parseBlocksText(els.weekdayBlocks.value);
-  const weekendBlocks = parseBlocksText(els.weekendBlocks.value);
+  const weekdayBlocks = readScheduleEditor(els.weekdayBlocks);
+  const weekendBlocks = readScheduleEditor(els.weekendBlocks);
 
   if (!weekdayBlocks.length || !weekendBlocks.length) {
     showMessage("Informe pelo menos um bloco válido para cada tipo de dia.", "warning");
     return;
   }
 
+  if (hasOverlappingBlocks(weekdayBlocks) || hasOverlappingBlocks(weekendBlocks)) {
+    showMessage("Os horarios nao podem se sobrepor.", "warning");
+    return;
+  }
+
+  const wantsNotifications = els.notificationsInput.checked;
+  if (wantsNotifications) {
+    const allowed = await requestNotificationPermission();
+    if (!allowed) {
+      els.notificationsInput.checked = false;
+      showMessage("Notificacoes nao foram ativadas.", "warning");
+      return;
+    }
+  }
+
   state.settings.weekdayBlocks = weekdayBlocks;
   state.settings.weekendBlocks = weekendBlocks;
+  state.settings.notifications = wantsNotifications;
   state.settings.darkMode = els.darkModeInput.checked;
   state.settings.sounds = els.soundsInput.checked;
   applyTheme();
@@ -314,6 +330,77 @@ function restoreDefaults() {
   fillSettingsForm();
   saveSoon("Horários padrão restaurados");
   renderAll();
+}
+
+function renderScheduleEditor(container, blocks, type) {
+  container.innerHTML = "";
+  const safeBlocks = Array.isArray(blocks) && blocks.length ? blocks : [{ start: "08:00", end: "09:00" }];
+
+  safeBlocks.forEach((block) => {
+    const row = document.createElement("div");
+    row.className = "schedule-row";
+    row.dataset.type = type;
+    row.innerHTML = `
+      <label>
+        Inicio
+        <input type="time" data-schedule-start value="${escapeHtml(block.start || "08:00")}" required>
+      </label>
+      <label>
+        Termino
+        <input type="time" data-schedule-end value="${escapeHtml(block.end || "09:00")}" required>
+      </label>
+      <button class="danger-button" type="button" data-remove-schedule="${type}" ${safeBlocks.length === 1 ? "disabled" : ""}>Remover</button>
+    `;
+    container.appendChild(row);
+  });
+
+  container.querySelectorAll("[data-remove-schedule]").forEach((button) => {
+    button.addEventListener("click", () => {
+      button.closest(".schedule-row")?.remove();
+      if (!container.querySelector(".schedule-row")) {
+        addScheduleBlock(type);
+      }
+      refreshScheduleRemoveButtons(container);
+    });
+  });
+
+  refreshScheduleRemoveButtons(container);
+}
+
+function addScheduleBlock(type) {
+  const container = type === "weekday" ? els.weekdayBlocks : els.weekendBlocks;
+  const blocks = readScheduleEditor(container);
+  const last = blocks[blocks.length - 1] || { start: "08:00", end: "09:00" };
+  const start = last.end || "08:00";
+  const end = minutesToTime(Math.min(timeToMinutes(start) + 30, 23 * 60 + 59));
+  renderScheduleEditor(container, [...blocks, { start, end }], type);
+}
+
+function readScheduleEditor(container) {
+  return Array.from(container.querySelectorAll(".schedule-row"))
+    .map((row) => {
+      const start = row.querySelector("[data-schedule-start]")?.value;
+      const end = row.querySelector("[data-schedule-end]")?.value;
+      if (!start || !end || timeToMinutes(end) <= timeToMinutes(start)) return null;
+      return { start, end };
+    })
+    .filter(Boolean)
+    .sort((a, b) => timeToMinutes(a.start) - timeToMinutes(b.start));
+}
+
+function refreshScheduleRemoveButtons(container) {
+  const rows = container.querySelectorAll(".schedule-row");
+  rows.forEach((row) => {
+    const button = row.querySelector("[data-remove-schedule]");
+    if (button) button.disabled = rows.length === 1;
+  });
+}
+
+function hasOverlappingBlocks(blocks) {
+  return blocks.some((block, index) => {
+    const next = blocks[index + 1];
+    return next ? timeToMinutes(block.end) > timeToMinutes(next.start) : false;
+  });
 }
 
 function exportJson() {
@@ -350,49 +437,11 @@ function importJson(event) {
   reader.readAsText(file);
 }
 
-function exportPdf() {
-  const schedule = buildSchedule();
-  if (window.jspdf?.jsPDF) {
-    const doc = new window.jspdf.jsPDF();
-    doc.setFontSize(16);
-    doc.text("Escala diária - Centro Terapêutico Amor Fraterno", 12, 16);
-    doc.setFontSize(11);
-    schedule.forEach((item, index) => {
-      doc.text(`${index + 1}. ${item.name} - ${formatSegments(item.segments)} (${formatDuration(item.duration)})`, 12, 28 + index * 8);
-    });
-    doc.save(`escala-${TODAY}.pdf`);
-  } else {
-    window.print();
-  }
-  saveSoon("Escala exportada em PDF");
-}
-
-async function clearHistory() {
-  const ok = window.Swal
-    ? (await Swal.fire({
-        title: "Limpar histórico?",
-        text: "Os participantes de hoje serão mantidos.",
-        icon: "warning",
-        showCancelButton: true,
-        confirmButtonText: "Limpar",
-        cancelButtonText: "Cancelar"
-      })).isConfirmed
-    : confirm("Limpar histórico? Os participantes de hoje serão mantidos.");
-
-  if (!ok) return;
-
-  const todayData = state.participantsByDate[TODAY] || [];
-  state.participantsByDate = { [TODAY]: todayData };
-  saveSoon("Histórico limpo");
-  renderAll();
-}
-
-function renderAll() {
+async function renderAll() {
   const schedule = buildSchedule();
   renderHeader(schedule);
   renderParticipants(schedule);
   renderQueue(schedule);
-  renderHistory();
   renderLogs();
   els.pauseButton.textContent = state.runtime.paused ? "Retomar" : "Pausar";
   els.soundButton.textContent = `Som: ${state.settings.sounds ? "ligado" : "desligado"}`;
@@ -484,30 +533,6 @@ function renderQueue(schedule) {
   });
 }
 
-function renderHistory() {
-  const entries = Object.entries(state.participantsByDate)
-    .filter(([date]) => date !== TODAY)
-    .sort(([a], [b]) => b.localeCompare(a));
-
-  els.historyBody.innerHTML = "";
-  if (!entries.length) {
-    els.historyBody.innerHTML = "<tr><td colspan='3'>Nenhum histórico registrado.</td></tr>";
-    return;
-  }
-
-  entries.forEach(([date, participants]) => {
-    const count = Array.isArray(participants) ? participants.length : 0;
-    const total = getTotalMinutes(getBlocksForDate(date));
-    const tr = document.createElement("tr");
-    tr.innerHTML = `
-      <td>${formatDateShort(date)}</td>
-      <td>${count}</td>
-      <td>${formatDuration(total)}</td>
-    `;
-    els.historyBody.appendChild(tr);
-  });
-}
-
 function renderLogs() {
   if (!els.logsList) return;
   els.logsList.innerHTML = "";
@@ -527,8 +552,13 @@ function tick() {
   const next = getNextSlot(schedule, now);
 
   if (!schedule.length) {
+    lastActiveSlot = null;
     updateNoParticipant();
     return;
+  }
+
+  if (!state.runtime.paused) {
+    handleSlotTransition(schedule, current, next, now);
   }
 
   if (state.runtime.paused) {
@@ -683,6 +713,39 @@ function getNextAvailableMessage(schedule, now) {
   return "Tempo disponível encerrado";
 }
 
+function handleSlotTransition(schedule, current, next, now) {
+  const minute = minuteOfDay(now);
+
+  if (!lastActiveSlot) {
+    lastActiveSlot = current || null;
+    return;
+  }
+
+  if (current?.id === lastActiveSlot.id) return;
+
+  const previous = schedule.find((item) => item.id === lastActiveSlot.id) || lastActiveSlot;
+  if (getItemEndMinute(previous) <= minute) {
+    notifySlotEnded(previous, current || next);
+  }
+
+  lastActiveSlot = current || null;
+}
+
+function notifySlotEnded(previous, next) {
+  const key = `${previous.id}-ended`;
+  if (notified.has(key)) return;
+  notified.add(key);
+
+  const body = next
+    ? `Tempo de ${previous.name} acabou. Agora e a vez de ${next.name}, das ${next.start} as ${next.end}.`
+    : `Tempo de ${previous.name} acabou. Nao ha proximo participante programado.`;
+
+  els.alertBanner.textContent = body;
+  els.alertBanner.hidden = false;
+  if (state.settings.sounds) playBeep();
+  sendNotification("Controle de tempo", body);
+}
+
 function maybeAlert(item, remaining) {
   const keys = [
     { key: "5", limit: 5, text: `Faltam 5 minutos para ${item.name}.` },
@@ -703,24 +766,49 @@ function maybeAlert(item, remaining) {
   sendNotification("Controle de tempo", alert.text);
 }
 
-function requestNotificationsQuietly() {
-  if ("Notification" in window && Notification.permission === "default") {
-    Notification.requestPermission().catch(() => {});
-  }
-}
+async function sendNotification(title, body) {
+  if (!state.settings.notifications) return;
 
-function requestNotifications() {
-  if (!("Notification" in window)) {
-    showMessage("Este navegador não suporta notificações locais.", "info");
+  const localNotifications = getLocalNotificationsPlugin();
+  if (localNotifications) {
+    const allowed = await requestNotificationPermission();
+    if (!allowed) return;
+    await localNotifications.schedule({
+      notifications: [{
+        id: notificationCounter++,
+        title,
+        body,
+        schedule: { at: new Date(Date.now() + 250) },
+        sound: state.settings.sounds ? "default" : undefined
+      }]
+    });
     return;
   }
 
-  Notification.requestPermission().then((permission) => {
-    showMessage(permission === "granted" ? "Notificações ativadas." : "Notificações não ativadas.", "info");
-  });
+  sendBrowserNotification(title, body);
 }
 
-function sendNotification(title, body) {
+async function requestNotificationPermission() {
+  const localNotifications = getLocalNotificationsPlugin();
+
+  if (localNotifications) {
+    const current = await localNotifications.checkPermissions();
+    if (current.display === "granted") return true;
+    const requested = await localNotifications.requestPermissions();
+    return requested.display === "granted";
+  }
+
+  if (!("Notification" in window)) return false;
+  if (Notification.permission === "granted") return true;
+  if (Notification.permission === "denied") return false;
+  return (await Notification.requestPermission()) === "granted";
+}
+
+function getLocalNotificationsPlugin() {
+  return window.Capacitor?.Plugins?.LocalNotifications || null;
+}
+
+function sendBrowserNotification(title, body) {
   if ("Notification" in window && Notification.permission === "granted") {
     new Notification(title, { body });
   }
@@ -746,37 +834,10 @@ function applyTheme() {
   document.body.classList.toggle("dark", Boolean(state.settings.darkMode));
 }
 
-function toggleFullscreen() {
-  if (!document.fullscreenElement) {
-    document.documentElement.requestFullscreen?.();
-  } else {
-    document.exitFullscreen?.();
-  }
-}
-
 function registerServiceWorker() {
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
     navigator.serviceWorker.register("service-worker.js").catch(console.warn);
   }
-}
-
-function blocksToText(blocks) {
-  return blocks.map((block) => `${block.start}-${block.end}`).join("\n");
-}
-
-function parseBlocksText(text) {
-  return text
-    .split(/\n+/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const match = line.match(/^(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})$/);
-      if (!match) return null;
-      const start = match[1];
-      const end = match[2];
-      return timeToMinutes(end) > timeToMinutes(start) ? { start, end } : null;
-    })
-    .filter(Boolean);
 }
 
 function getTotalMinutes(blocks) {

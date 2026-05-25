@@ -17,8 +17,6 @@
       <h1>Controle de tempo de uso do Computador</h1>
     </div>
     <div class="header-actions">
-      <button class="icon-button" id="notifyButton" type="button" title="Permitir notificações">🔔</button>
-      <button class="icon-button" id="fullscreenButton" type="button" title="Tela cheia">⛶</button>
       <button class="secondary-button" id="adminButton" type="button">Administração</button>
     </div>
   </header>
@@ -102,27 +100,6 @@
       </aside>
     </section>
 
-    <section class="panel history-panel">
-      <div class="panel-heading">
-        <div>
-          <p class="eyebrow">Histórico local</p>
-          <h2>Dias anteriores</h2>
-        </div>
-        <button id="printButton" class="secondary-button" type="button">Imprimir escala</button>
-      </div>
-      <div class="table-wrap">
-        <table id="historyTable" class="history-table">
-          <thead>
-            <tr>
-              <th>Data</th>
-              <th>Participantes</th>
-              <th>Tempo total</th>
-            </tr>
-          </thead>
-          <tbody id="historyBody"></tbody>
-        </table>
-      </div>
-    </section>
   </main>
 
   <div id="adminModal" class="modal" aria-hidden="true">
@@ -145,20 +122,28 @@
             <p class="eyebrow">Configurações</p>
             <h2>Administração</h2>
           </div>
-          <button id="logoutButton" class="secondary-button" type="button">Sair</button>
         </div>
 
         <form id="settingsForm" class="settings-grid">
-          <label>
-            Horários de dias de semana
-            <textarea id="weekdayBlocks" rows="3" spellcheck="false"></textarea>
-            <small>Use uma linha por bloco: 16:00-18:30</small>
+          <fieldset class="schedule-editor">
+            <legend>Horários de dias de semana</legend>
+            <div id="weekdayBlocks" class="schedule-blocks"></div>
+            <button id="addWeekdayBlock" class="secondary-button" type="button">Adicionar horário</button>
+            <small>Usado de segunda a sexta-feira.</small>
+          </fieldset>
+
+          <fieldset class="schedule-editor">
+            <legend>Horários de fins de semana</legend>
+            <div id="weekendBlocks" class="schedule-blocks"></div>
+            <button id="addWeekendBlock" class="secondary-button" type="button">Adicionar horário</button>
+            <small>Usado aos sábados e domingos.</small>
+          </fieldset>
+
+          <label class="check-row">
+            <input id="notificationsInput" type="checkbox">
+            Notificações
           </label>
-          <label>
-            Horários de fins de semana
-            <textarea id="weekendBlocks" rows="3" spellcheck="false"></textarea>
-            <small>Use uma linha por bloco: 09:00-11:30</small>
-          </label>
+
           <label class="check-row">
             <input id="darkModeInput" type="checkbox">
             Modo escuro
@@ -179,8 +164,6 @@
             Importar JSON
             <input id="importJsonInput" type="file" accept="application/json">
           </label>
-          <button id="exportPdfButton" class="secondary-button" type="button">Exportar PDF</button>
-          <button id="clearHistoryButton" class="danger-button" type="button">Limpar histórico</button>
         </div>
 
         <div class="logs-box">
@@ -194,7 +177,11 @@
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
   <script src="https://cdn.datatables.net/2.0.8/js/dataTables.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script>
+    if (location.protocol === "https:" && location.hostname === "localhost") {
+      document.write('<script src="capacitor.js"><\\/script>');
+    }
+  </script>
   <script src="storage.js"></script>
   <script src="app.js"></script>
 </body>
